@@ -2961,16 +2961,15 @@ impl AppState {
             );
         }
 
-        // Build local nunca tem lancamento para receber -- ele sai de commits
-        // que os publicados ainda nao tem. Dizer "você já está na versão mais
-        // recente" aqui seria verdade sem informacao: o que a pessoa precisa
-        // saber e que este binario se atualiza recompilando, e nao pelo botao.
-        if self.updater.is_dev() && matches!(self.updater.phase(), Phase::Idle | Phase::UpToDate) {
+        // Copia de teste sem versao publicada mais nova: esta a frente da
+        // ultima publicada. Quando sair uma maior, ela e oferecida como a
+        // qualquer um (ver `Version::base_maior`).
+        if self.updater.is_dev() && matches!(self.updater.phase(), Phase::UpToDate) {
             return (
                 2,
                 atual,
-                "Build local, compilado fora do fluxo de publicação. \
-                 A atualização automática não vale para ele: recompile do repositório."
+                "Esta é uma versão de teste, mais nova que a última publicada. \
+                 Quando sair uma versão nova, ela aparece aqui."
                     .into(),
                 0.0,
             );

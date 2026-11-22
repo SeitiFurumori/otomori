@@ -109,6 +109,16 @@ impl Version {
         })
     }
 
+    /// `true` quando os numeros (sem sufixo) sao maiores que os de `outra`.
+    ///
+    /// E a regra para build local. `2.0.1-dev.x` sai de um codigo que ja tem
+    /// tudo da `2.0.1` publicada, mas pelo semver a `2.0.1` final e maior que
+    /// ela -- seria oferecida como atualizacao e voltaria o app no tempo. So
+    /// conta como nova a `2.0.2` em diante.
+    pub fn base_maior(&self, outra: &Self) -> bool {
+        (self.major, self.minor, self.patch) > (outra.major, outra.minor, outra.patch)
+    }
+
     /// `true` para `0.2.0-alpha.1`; `false` para `0.2.0`.
     pub fn is_prerelease(&self) -> bool {
         self.pre.is_some()
@@ -117,8 +127,8 @@ impl Version {
     /// `true` num binario compilado fora do workflow de publicacao.
     ///
     /// O rotulo vem de `embed_release_tag` em `build.rs`, que sem a variavel do
-    /// workflow monta `v0.1.0-dev.<hash>`. Serve para a tela parar de prometer
-    /// atualizacao automatica a um binario que nao tem lancamento de onde vir.
+    /// workflow monta `v2.0.1-dev.<hash>` com a versao do `Cargo.toml`. Ver
+    /// [`Version::base_maior`] para o que ele aceita de atualizacao.
     pub fn is_dev(&self) -> bool {
         self.pre
             .as_deref()
@@ -353,11 +363,11 @@ impl Updater {
     /// importa e o do processo que reinicia com a sessao do Windows todo dia:
     /// uma marca em memoria verificaria a cada boot.
     ///
-    /// Build local nao verifica: nao ha lancamento publicado que sirva de
-    /// atualizacao para ele (ver [`Version::is_dev`]), e a requisicao seria
-    /// gasto sem desfecho possivel.
+    /// Build local tambem verifica: quando sai uma versao publicada com numero
+    /// maior, ela e oferecida como a qualquer um. Antes ele nao perguntava, e
+    /// uma copia de teste instalada ficava presa ate alguem recompilar.
     pub fn auto_check(&mut self) {
-        if self.busy() || self.is_dev() {
+        if self.busy() {
             return;
         }
 
@@ -427,16 +437,10 @@ impl Updater {
 
     /// Pergunta ao GitHub qual e a ultima versao.
     ///
-    /// Num build local nao chega a perguntar: nenhum lancamento publicado pode
-    /// ser mais novo que ele (ver [`Version::is_dev`]), e a resposta seria
-    /// sempre a mesma. A tela explica o que esse desfecho significa.
+    /// Vale para build local tambem; o que muda para ele e so a comparacao
+    /// (ver [`newest`]).
     pub fn check(&mut self) {
         if self.busy() {
-            return;
-        }
-        if self.is_dev() {
-            self.release = None;
-            self.phase = Phase::UpToDate;
             return;
         }
         self.automatica = false;
@@ -702,8 +706,15 @@ fn newest<'a>(
             let tag = entry.get("tag_name")?.as_str()?;
             Some((Version::parse(tag)?, entry))
         })
-        .filter(|(version, _)| current.is_prerelease() || !version.is_prerelease())
-        .filter(|(version, _)| version > current)
+        .filter(|(version, _)| {
+            if current.is_dev() {
+                // Build local: so versao final com numero maior. Ver
+                // [`Version::base_maior`].
+                !version.is_prerelease() && version.base_maior(current)
+            } else {
+                (current.is_prerelease() || !version.is_prerelease()) && version > current
+            }
+        })
         .max_by(|(a, _), (b, _)| a.cmp(b))
 }
 
@@ -1053,6 +1064,24 @@ mod tests {
             newest(&lista, &dev).is_none(),
             "um alpha publicado seria um downgrade por cima do build local"
         );
+    }
+
+    /// Copia de teste instalada (`2.0.1-dev`) recebe a `2.0.2` publicada, mas
+    /// nao a `2.0.1`, que e mais velha que ela apesar do semver dizer o
+    /// contrario, nem pre-lancamentos.
+    #[test]
+    fn build_local_recebe_so_versao_final_de_numero_maior() {
+        let dev = Version::parse("v2.0.1-dev.15f5876").unwrap();
+        let so_antigas = [entrada("v2.0.1", false), entrada("v2.0.0", false)];
+        assert!(newest(&so_antigas, &dev).is_none());
+
+        let com_nova = [
+            entrada("v2.0.1", false),
+            entrada("v2.0.2", false),
+            entrada("v2.0.3-alpha.1", false),
+        ];
+        let (versao, _) = newest(&com_nova, &dev).expect("a 2.0.2 devia ser oferecida");
+        assert_eq!(versao.to_string(), "2.0.2");
     }
 
     /// Executavel apagado por baixo do processo -- a instalacao removida com o

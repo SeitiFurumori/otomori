@@ -73,10 +73,18 @@ fn main() {
     if let Ok(pasta) = std::env::var("PASTA_ORDEM") {
         let ordem = ordem_curtidas::ler(std::path::Path::new(&pasta));
         let lista = ordem.aplicar(&datas);
-        let alvo = lista.iter().position(|id| &*id.id == "1WMYcKZ85zdl8RCqhin7xM");
-        println!("ordem aplicada: {} faixas; Temporal de Amor na posicao {:?}", lista.len(), alvo.map(|i| i + 1));
+        let alvo = lista
+            .iter()
+            .position(|id| &*id.id == "1WMYcKZ85zdl8RCqhin7xM");
+        println!(
+            "ordem aplicada: {} faixas; Temporal de Amor na posicao {:?}",
+            lista.len(),
+            alvo.map(|i| i + 1)
+        );
         let topo: Vec<_> = lista.iter().take(5).cloned().collect();
-        let nomes = backend.block_on(library.tracks_by_ids(&topo)).expect("topo");
+        let nomes = backend
+            .block_on(library.tracks_by_ids(&topo))
+            .expect("topo");
         for t in nomes {
             println!("  ordem topo: {}", t.name);
         }
