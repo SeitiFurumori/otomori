@@ -1047,7 +1047,12 @@ async fn curtidas(
     // Uma pagina inteira de faixas bloqueadas viria vazia, e pagina vazia
     // encerra a rolagem. Segue para a fatia seguinte ate achar alguma.
     while items.is_empty() && inicio < ids.len() {
-        let fatia: Vec<TrackId> = ids.iter().skip(inicio).take(limit as usize).cloned().collect();
+        let fatia: Vec<TrackId> = ids
+            .iter()
+            .skip(inicio)
+            .take(limit as usize)
+            .cloned()
+            .collect();
         inicio += fatia.len();
         let faixas = library.tracks_by_ids(&fatia).await?;
         let bloqueadas: Vec<TrackId> = faixas

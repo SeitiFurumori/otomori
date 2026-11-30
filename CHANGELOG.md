@@ -5,6 +5,16 @@ Versionamento semantico.
 
 ## [Nao lancado]
 
+## [2.0.3] — Faixas bloqueadas na regiao
+
+### Corrigido
+- **Faixa que nao toca na sua regiao nao para mais a lista.** O Otomori pula
+  para a proxima e avisa na barra, como o Spotify faz.
+- **Curtidas sem audio na sua regiao ficam escondidas**, como no app do
+  Spotify. Nas playlists elas aparecem apagadas.
+- **Copia de teste instalada volta a receber atualizacao.** Uma versao de
+  teste nao procurava versao nova e ficava presa.
+
 ## [2.0.2] — Curtidas e barra de tarefas
 
 ### Corrigido
