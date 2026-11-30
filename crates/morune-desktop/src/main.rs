@@ -211,6 +211,19 @@ fn main() -> anyhow::Result<()> {
                     m.state.gravar_retomada(true);
                     m.state.save_config();
                 });
+                // O motor nao pode ser desmontado aqui. O `MOTOR` e
+                // `thread_local`, e o destrutor dele roda quando o Windows ja
+                // encerra o processo -- depois de matar as outras threads. O
+                // runtime do tokio, ao cair, espera as threads dele avisarem
+                // que pararam, e elas ja nao existem: o processo ficava
+                // pendurado para sempre no Gerenciador de Tarefas depois do
+                // "Sair". Tudo o que precisava ser gravado ja foi acima; o
+                // resto o sistema recolhe com o processo.
+                MOTOR.with(|m| match m.try_borrow_mut() {
+                    Ok(mut m) => std::mem::forget(m.take()),
+                    Err(_) => tracing::warn!("motor ocupado na saida; encerrando direto"),
+                });
+                tracing::info!("Otomori encerrado");
                 let _ = app;
             }
             _ => {}

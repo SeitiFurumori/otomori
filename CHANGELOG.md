@@ -5,6 +5,12 @@ Versionamento semantico.
 
 ## [Nao lancado]
 
+## [2.0.5] — Sair de verdade
+
+### Corrigido
+- **"Sair do Otomori" encerra o processo.** O app ficava travado no fim do
+  fechamento e sobrava no Gerenciador de Tarefas, sem responder.
+
 ## [2.0.4] — Playlists ao abrir
 
 ### Corrigido
