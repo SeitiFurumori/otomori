@@ -221,6 +221,9 @@ pub enum Outcome {
         message: String,
     },
     Failed(String),
+    /// Falha do pedido do Inicio, que corre no canal proprio (ver
+    /// `Browse::home_pending`) e nao pode ser confundida com a da tela aberta.
+    HomeFailed(String),
 }
 
 /// Resultado independente da navegacao para o fim natural da fila.
@@ -320,6 +323,11 @@ pub struct Browse {
     /// Rolar uma playlist enquanto uma busca ou outro detalhe abre nao pode
     /// fazer nenhum dos dois pedidos desaparecer.
     detail_pending: Option<Receiver<Outcome>>,
+    /// O Inicio tem canal proprio. E dele que saem as playlists da barra
+    /// lateral e o estado das curtidas; dividindo `pending`, abrir uma lista
+    /// logo ao iniciar descartava a resposta, e a lateral ficava vazia ate
+    /// alguem visitar o Inicio.
+    home_pending: Option<Receiver<Outcome>>,
     autoplay_pending: Option<Receiver<AutoplayOutcome>>,
     library_tx: UnboundedSender<LibraryOutcome>,
     library_rx: UnboundedReceiver<LibraryOutcome>,
@@ -372,6 +380,7 @@ impl Browse {
             handle,
             pending: None,
             detail_pending: None,
+            home_pending: None,
             autoplay_pending: None,
             library_tx,
             library_rx,
@@ -821,7 +830,9 @@ impl Browse {
     pub fn load_home(&mut self) {
         let library = self.library.clone();
         let ordem = self.ordem.clone();
-        self.spawn(move |tx| async move {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.home_pending = Some(rx);
+        self.handle.spawn(async move {
             let mut home = Home::default();
             let mut failure = None;
 
@@ -887,7 +898,7 @@ impl Browse {
                 && home.playlists.is_empty();
 
             let _ = tx.send(match failure {
-                Some(message) if vazio => Outcome::Failed(message),
+                Some(message) if vazio => Outcome::HomeFailed(message),
                 _ => Outcome::Home(Box::new(home)),
             });
         });
@@ -977,7 +988,12 @@ impl Browse {
 
     /// Recolhe o resultado do pedido em andamento, se ja houver.
     pub fn poll(&mut self) -> Option<Outcome> {
-        poll_outcome(&mut self.pending, "a consulta foi interrompida")
+        poll_outcome(&mut self.pending, "a consulta foi interrompida").or_else(
+            || match poll_outcome(&mut self.home_pending, "o Início foi interrompido") {
+                Some(Outcome::Failed(m)) => Some(Outcome::HomeFailed(m)),
+                outro => outro,
+            },
+        )
     }
 
     /// Recolhe apenas a pagina seguinte da tela de detalhe.

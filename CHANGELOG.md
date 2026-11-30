@@ -5,6 +5,15 @@ Versionamento semantico.
 
 ## [Nao lancado]
 
+## [2.0.4] — Playlists ao abrir
+
+### Corrigido
+- **Playlists da barra lateral aparecem ao abrir o app.** Abrir uma lista
+  logo no inicio descartava o pedido das playlists, e a lateral (e o coracao
+  das curtidas no player) ficava vazia ate passar pelo Inicio.
+- **Retomar uma faixa bloqueada ao abrir nao toca sozinho.** O app pula para a
+  proxima e continua em pausa.
+
 ## [2.0.3] — Faixas bloqueadas na regiao
 
 ### Corrigido

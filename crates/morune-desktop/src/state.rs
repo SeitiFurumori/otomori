@@ -959,8 +959,14 @@ impl AppState {
             &outcome,
             Outcome::DetailMore { .. } | Outcome::DetailMoreFailed { .. }
         );
-        let pendente = (!detail_more).then(|| self.pending_retry.take()).flatten();
-        if !detail_more {
+        // O Inicio corre em canal proprio: a resposta dele so mexe na oferta
+        // de repetir quando a oferta e do Inicio, e a de outra tela nunca
+        // consome a do Inicio.
+        let do_inicio = matches!(&outcome, Outcome::Home(_) | Outcome::HomeFailed(_));
+        let oferta_do_inicio = matches!(self.pending_retry, Some(RetryTarget::Page(Page::Home)));
+        let mexe = !detail_more && do_inicio == oferta_do_inicio;
+        let pendente = mexe.then(|| self.pending_retry.take()).flatten();
+        if mexe {
             self.retry = None;
         }
         match outcome {
@@ -1156,14 +1162,28 @@ impl AppState {
                 self.queue.set_context(origin, tracks, Some(0));
                 self.play_current();
             }
+            Outcome::HomeFailed(message) => {
+                // Solta as marcas para o Inicio ser pedido de novo na proxima
+                // visita, com a oferta de repetir se ela era dele.
+                self.home_requested = false;
+                self.home_loaded = false;
+                self.status = message;
+                if let Some(alvo) = &pendente {
+                    self.ultima_falha = Some((alvo.clone(), Instant::now()));
+                    if self.session.is_offline() {
+                        self.refazer_ao_voltar = Some(alvo.clone());
+                        self.status =
+                            "Sem conexão com o Spotify agora. Abro assim que ela voltar.".into();
+                    }
+                }
+                self.retry = pendente.map(|target| Retry {
+                    target,
+                    message: self.status.clone(),
+                });
+            }
             Outcome::Failed(message) => {
                 // A tela que falhou pode ser pedida de novo: sem soltar as
                 // marcas, voltar a ela mostraria a lista vazia para sempre.
-                let home_failed = matches!(pendente.as_ref(), Some(RetryTarget::Page(Page::Home)));
-                self.home_requested = false;
-                if home_failed {
-                    self.home_loaded = false;
-                }
                 let library_failed =
                     matches!(pendente.as_ref(), Some(RetryTarget::Page(Page::Library)));
                 self.library_requested = false;
@@ -2032,9 +2052,9 @@ impl AppState {
             // aberto direto em Configuracoes, Busca ou Fila, ela ficava so com
             // "Musicas curtidas" ate alguem passar pelo Inicio. A Biblioteca
             // pede o Inicio depois da propria resposta -- ver `Outcome::Library`.
-            // So quando nada esta carregando: um pedido novo descartaria o que
-            // esta em andamento (busca, lista aberta, Biblioteca).
-            _ if !home_requested && page != Page::Library && !browse.ocupado() => {
+            // O Inicio tem canal proprio no `Browse`, entao nao precisa esperar
+            // a tela aberta terminar de carregar.
+            _ if !home_requested && page != Page::Library => {
                 browse.load_home();
                 self.home_requested = true;
             }
@@ -2171,9 +2191,11 @@ impl AppState {
                     Some(next) => {
                         self.status = format!("{nome} não está disponível na sua região; pulei.");
                         self.seek_target = Some(Duration::ZERO);
+                        // Respeita a intencao: retomar em pausa ao abrir o app
+                        // nao pode virar musica tocando sozinha.
                         self.send(PlayerCommand::Load {
                             track: next,
-                            start_paused: false,
+                            start_paused: !self.playing,
                         });
                     }
                     None => {
