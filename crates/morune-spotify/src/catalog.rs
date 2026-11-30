@@ -758,10 +758,8 @@ fn meta_to_artist(meta: ArtistMeta) -> Artist {
 
 /// Faixa do protocolo interno no modelo do core.
 ///
-/// `playable` fica `true`: o protocolo interno nao informa disponibilidade por
-/// mercado, e marcar tudo como indisponivel esconderia a biblioteca inteira.
-/// Faixa que o Spotify recusar na hora de tocar vira erro de reproducao, que a
-/// interface ja sabe mostrar.
+/// `playable` vem de [`TrackMeta::tocavel`]: faixa sem arquivo de audio e sem
+/// alternativa e a que a librespot recusa ao tocar (bloqueio de regiao).
 fn meta_to_track(meta: TrackMeta) -> Track {
     Track {
         id: TrackId::spotify(meta.id.as_str()),
@@ -778,7 +776,7 @@ fn meta_to_track(meta: TrackMeta) -> Track {
         track_number: meta.number,
         disc_number: meta.disc,
         explicit: meta.explicit,
-        playable: true,
+        playable: meta.tocavel,
     }
 }
 

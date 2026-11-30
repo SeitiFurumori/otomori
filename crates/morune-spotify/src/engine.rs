@@ -677,12 +677,22 @@ fn translate(
             if !playback_request.accepts(play_request_id) {
                 return;
             }
-            let _ = events.send(PlayerEvent::Error(format!(
-                "faixa indisponivel na sua regiao: {}",
-                track_id.to_uri().unwrap_or_else(|_| "desconhecida".into())
-            )));
-            shared.update(|s| s.state = PlaybackState::Stopped);
-            let _ = events.send(PlayerEvent::StateChanged(PlaybackState::Stopped));
+            // Nao manda `Stopped`: a fila pula para a proxima e a musica
+            // continua. Parar aqui era o que fazia a lista inteira morrer numa
+            // faixa bloqueada na regiao.
+            shared.clock.lock().unwrap().pause();
+            tracing::warn!(faixa = ?track_id, "faixa recusada pelo Spotify; a fila pula");
+            let recusada = shared
+                .snapshot
+                .lock()
+                .unwrap()
+                .track
+                .as_ref()
+                .map(|t| t.id.clone());
+            let _ = events.send(match recusada {
+                Some(id) => PlayerEvent::Unavailable(id),
+                None => PlayerEvent::Error("faixa indisponivel na sua regiao".into()),
+            });
         }
         LibrespotEvent::PositionCorrection {
             play_request_id,

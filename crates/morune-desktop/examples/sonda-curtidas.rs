@@ -68,11 +68,34 @@ fn main() {
     for (id, quando) in datas.iter().take(5) {
         println!("  data: {} {}", id.id, quando);
     }
+    // Ids pedidos na linha de comando (IDS=a,b,c): data da curtida, posicao
+    // na colecao e se o metadado diz que toca.
+    if let Ok(lista) = std::env::var("IDS") {
+        for alvo in lista.split(',') {
+            let pos = datas.iter().position(|(id, _)| &*id.id == alvo);
+            let quando = pos.map(|p| datas[p].1);
+            let faixa = faixas.iter().find(|t| &*t.id.id == alvo);
+            println!(
+                "  alvo {alvo}: posicao {:?} data {:?} tocavel {:?} {:?}",
+                pos.map(|p| p + 1),
+                quando,
+                faixa.map(|t| t.playable),
+                faixa.map(|t| t.name.to_string())
+            );
+        }
+    }
+    let nao_tocam: Vec<_> = faixas.iter().filter(|t| !t.playable).collect();
+    println!("nao tocaveis pelo metadado: {}", nao_tocam.len());
+    for t in nao_tocam.iter().take(20) {
+        println!("  {} {}", t.id.id, t.name);
+    }
 
-    // A ordem gravada pelo app instalado (so leitura), aplicada as datas reais.
+    // A ordem gravada pelo app instalado (so leitura), aplicada as datas reais,
+    // sem as faixas que nao tocam (como a tela mostra).
     if let Ok(pasta) = std::env::var("PASTA_ORDEM") {
-        let ordem = ordem_curtidas::ler(std::path::Path::new(&pasta));
-        let lista = ordem.aplicar(&datas);
+        let mut ordem = ordem_curtidas::ler(std::path::Path::new(&pasta));
+        ordem.ocultar(nao_tocam.iter().map(|t| t.id.clone()));
+        let lista = ordem.visiveis(&datas);
         let alvo = lista
             .iter()
             .position(|id| &*id.id == "1WMYcKZ85zdl8RCqhin7xM");
@@ -81,7 +104,7 @@ fn main() {
             lista.len(),
             alvo.map(|i| i + 1)
         );
-        let topo: Vec<_> = lista.iter().take(5).cloned().collect();
+        let topo: Vec<_> = lista.iter().take(9).cloned().collect();
         let nomes = backend
             .block_on(library.tracks_by_ids(&topo))
             .expect("topo");

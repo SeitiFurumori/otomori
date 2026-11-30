@@ -33,6 +33,11 @@ pub struct OrdemCurtidas {
     /// depender da conexao.
     #[serde(skip)]
     conhecidas: Vec<Curtida>,
+    /// Curtidas sem audio na regiao desta conta, descobertas pelo metadado.
+    /// So nesta execucao: a disponibilidade muda do lado do Spotify, e
+    /// lembrar em arquivo esconderia uma faixa que voltou.
+    #[serde(skip)]
+    ocultas: HashSet<TrackId>,
 }
 
 /// Uma curtida como o Spotify a da: id e instante da curtida.
@@ -46,11 +51,6 @@ fn agora() -> u64 {
 }
 
 impl OrdemCurtidas {
-    /// `true` enquanto ninguem arrastou nada: a lista e a do Spotify.
-    pub fn vazia(&self) -> bool {
-        self.ids.is_empty()
-    }
-
     /// Guarda a lista que acabou de vir do Spotify.
     pub fn lembrar(&mut self, atuais: &[Curtida]) {
         self.conhecidas = atuais.to_vec();
@@ -80,15 +80,34 @@ impl OrdemCurtidas {
             .collect()
     }
 
+    /// [`Self::aplicar`] sem as faixas que nao tocam nesta regiao.
+    pub fn visiveis(&self, atuais: &[Curtida]) -> Vec<TrackId> {
+        let mut lista = self.aplicar(atuais);
+        lista.retain(|id| !self.ocultas.contains(id));
+        lista
+    }
+
+    /// Marca curtidas que o metadado disse nao terem audio.
+    pub fn ocultar(&mut self, ids: impl IntoIterator<Item = TrackId>) {
+        self.ocultas.extend(ids);
+    }
+
     /// Leva `id` para a posicao `para` da lista ja ordenada. A ordem inteira
     /// passa a valer, inclusive as novas que estavam no topo sem lugar fixo.
     pub fn mover(&mut self, atuais: &[Curtida], id: &TrackId, para: usize) -> bool {
-        let mut lista = self.aplicar(atuais);
+        // `para` e a posicao na tela, que nao mostra as ocultas: mover na lista
+        // visivel e guardar as ocultas no fim, para nao deslocar o destino.
+        let mut lista = self.visiveis(atuais);
         let Some(de) = lista.iter().position(|item| item == id) else {
             return false;
         };
         let item = lista.remove(de);
         lista.insert(para.min(lista.len()), item);
+        lista.extend(
+            self.aplicar(atuais)
+                .into_iter()
+                .filter(|id| self.ocultas.contains(id)),
+        );
         self.ids = lista;
         // A ordem agora cobre todas as curtidas que existem: so as de depois
         // deste instante sobem sozinhas. Nunca volta no tempo, para que um
@@ -251,6 +270,18 @@ mod tests {
             ordem.aplicar(&curtidas(&["c", "b", "a"])),
             ids(&["c", "b", "a"])
         );
+    }
+
+    /// A faixa bloqueada na regiao some da lista, e arrastar conta a posicao
+    /// da tela (sem ela), nao a da lista inteira.
+    #[test]
+    fn oculta_some_e_arrastar_usa_a_posicao_da_tela() {
+        let mut ordem = OrdemCurtidas::default();
+        let atuais = curtidas(&["d", "x", "c", "b", "a"]);
+        ordem.ocultar([TrackId::spotify("x")]);
+        assert_eq!(ordem.visiveis(&atuais), ids(&["d", "c", "b", "a"]));
+        assert!(ordem.mover(&atuais, &TrackId::spotify("a"), 1));
+        assert_eq!(ordem.visiveis(&atuais), ids(&["d", "a", "c", "b"]));
     }
 
     #[test]

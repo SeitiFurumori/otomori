@@ -368,6 +368,9 @@ pub struct AppState {
     /// Semente do pedido de autoplay em voo; impede uma resposta antiga de
     /// continuar uma fila que o usuario ja substituiu.
     autoplay_seed: Option<morune_core::TrackId>,
+    /// Faixas recusadas seguidas. Uma fila inteira bloqueada na regiao nao
+    /// pode virar um laco de pulos: passou do teto, a musica para.
+    recusadas_seguidas: usize,
     /// `true` depois de a tela ter sido pedida ao backend, e nao depois de
     /// chegar: sem isso, ir e voltar numa tela lenta dispara uma requisicao por
     /// visita.
@@ -568,6 +571,7 @@ impl AppState {
             listas: Listas::default(),
             track_covers: HashMap::new(),
             autoplay_seed: None,
+            recusadas_seguidas: 0,
             home_requested: false,
             home_loaded: false,
             library_requested: false,
@@ -2147,6 +2151,41 @@ impl AppState {
                 }
                 true
             }
+            // Faixa bloqueada na regiao: pula como o Spotify faz, em vez de
+            // parar a lista. `next(true)` e o avanco de quem clicou "proxima",
+            // para que "repetir uma" nao fique recarregando a mesma recusada.
+            PlayerEvent::Unavailable(_) => {
+                self.recusadas_seguidas += 1;
+                let nome = self
+                    .queue
+                    .current()
+                    .map(|t| t.name.to_string())
+                    .unwrap_or_default();
+                let teto = self.queue.len().clamp(1, 50);
+                let proxima = if self.recusadas_seguidas <= teto {
+                    self.queue.next(true).cloned()
+                } else {
+                    None
+                };
+                match proxima {
+                    Some(next) => {
+                        self.status = format!("{nome} não está disponível na sua região; pulei.");
+                        self.seek_target = Some(Duration::ZERO);
+                        self.send(PlayerCommand::Load {
+                            track: next,
+                            start_paused: false,
+                        });
+                    }
+                    None => {
+                        // Zera para a proxima faixa que o usuario escolher
+                        // ainda poder pular, em vez de parar de cara.
+                        self.recusadas_seguidas = 0;
+                        self.playing = false;
+                        self.status = format!("{nome} não está disponível na sua região.");
+                    }
+                }
+                true
+            }
             PlayerEvent::Error(message) => {
                 self.status = message;
                 true
@@ -2160,6 +2199,7 @@ impl AppState {
                 // entao a posicao provisoria perdeu a razao de existir.
                 self.seek_target = None;
                 if self.playing {
+                    self.recusadas_seguidas = 0;
                     self.preload_next();
                 }
                 true

@@ -122,6 +122,9 @@ pub enum PlayerEvent {
     Buffering(bool),
     /// A faixa chegou ao fim naturalmente; quem controla a fila decide o proximo.
     EndOfTrack(TrackId),
+    /// O provedor recusou a faixa (bloqueio de regiao, sem audio). Quem
+    /// controla a fila pula para a proxima, como num fim de faixa.
+    Unavailable(TrackId),
     /// Erro nao fatal: o motor continua utilizavel.
     Error(String),
 }

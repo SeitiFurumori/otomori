@@ -1020,34 +1020,51 @@ fn poll_outcome(pending: &mut Option<Receiver<Outcome>>, interrupted: &str) -> O
 
 /// Uma pagina das curtidas, na ordem que o usuario deu.
 ///
-/// Sem ordem propria, e o caminho de sempre do provedor. Com ela, os ids vem
-/// todos (um pedido, sem metadado), a ordem e aplicada e so a fatia da pagina
-/// vira pedido de metadado -- o mesmo custo de antes.
+/// Os ids vem todos (um pedido, sem metadado), a ordem e aplicada e so a fatia
+/// da pagina vira pedido de metadado -- o mesmo custo do caminho do provedor.
+///
+/// **Faixa sem audio na regiao fica de fora**, como no app do Spotify: ela
+/// nao toca, e no meio da lista parava a musica. Quem sabe disso e o metadado,
+/// entao a faixa so e descoberta quando a pagina dela e lida; dai em diante
+/// sai da lista de ids. O `offset` continua certo porque a tela pede a pagina
+/// seguinte pelo tanto que ja mostrou, e toda faixa escondida ate ali esta
+/// antes dele.
 async fn curtidas(
     library: &Arc<dyn Library>,
     ordem: &Arc<Mutex<OrdemCurtidas>>,
     offset: u32,
     limit: u32,
 ) -> CoreResult<morune_core::catalog::Page<Track>> {
-    if trava(ordem).vazia() {
-        return library.saved_tracks(offset, limit).await;
-    }
     let atuais = library.saved_track_dates().await?;
-    let ids = {
+    let ids: Vec<TrackId> = {
         let mut ordem = trava(ordem);
         ordem.lembrar(&atuais);
-        ordem.aplicar(&atuais)
+        ordem.visiveis(&atuais)
     };
-    let total = Some(ids.len() as u32);
-    let fatia: Vec<TrackId> = ids
-        .into_iter()
-        .skip(offset as usize)
-        .take(limit as usize)
-        .collect();
+    let mut total = ids.len() as u32;
+    let mut items = Vec::new();
+    let mut inicio = offset as usize;
+    // Uma pagina inteira de faixas bloqueadas viria vazia, e pagina vazia
+    // encerra a rolagem. Segue para a fatia seguinte ate achar alguma.
+    while items.is_empty() && inicio < ids.len() {
+        let fatia: Vec<TrackId> = ids.iter().skip(inicio).take(limit as usize).cloned().collect();
+        inicio += fatia.len();
+        let faixas = library.tracks_by_ids(&fatia).await?;
+        let bloqueadas: Vec<TrackId> = faixas
+            .iter()
+            .filter(|t| !t.playable)
+            .map(|t| t.id.clone())
+            .collect();
+        if !bloqueadas.is_empty() {
+            total = total.saturating_sub(bloqueadas.len() as u32);
+            trava(ordem).ocultar(bloqueadas);
+        }
+        items.extend(faixas.into_iter().filter(|t| t.playable));
+    }
     Ok(morune_core::catalog::Page {
-        items: library.tracks_by_ids(&fatia).await?,
+        items,
         offset,
-        total,
+        total: Some(total),
     })
 }
 

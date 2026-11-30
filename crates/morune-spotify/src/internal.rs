@@ -872,6 +872,12 @@ pub(crate) struct TrackMeta {
     pub number: Option<u32>,
     pub disc: Option<u32>,
     pub explicit: bool,
+    /// O Spotify tem audio desta faixa para esta conta: arquivo proprio ou uma
+    /// versao alternativa. Faixa bloqueada na regiao chega sem os dois -- e e
+    /// o mesmo teste que a librespot faz antes de recusar ("no alternatives
+    /// found"). Saber isso antes de tocar e o que deixa esconder a faixa e
+    /// pular por ela, em vez de parar a lista.
+    pub tocavel: bool,
 }
 
 impl TrackMeta {
@@ -896,6 +902,7 @@ impl TrackMeta {
             number: Some(msg.number()).filter(|n| *n > 0).map(|n| n as u32),
             disc: Some(msg.disc_number()).filter(|n| *n > 0).map(|n| n as u32),
             explicit: msg.explicit(),
+            tocavel: !msg.file.is_empty() || !msg.alternative.is_empty(),
         })
     }
 }
@@ -1393,6 +1400,7 @@ mod tests {
             number: None,
             disc: None,
             explicit: false,
+            tocavel: true,
         }
     }
 
