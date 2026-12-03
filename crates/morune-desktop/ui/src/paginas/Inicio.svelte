@@ -34,13 +34,16 @@
     </section>
   {/if}
 
+  <!-- Fora da reserva: quando o Inicio do Spotify carregava, as
+       retrospectivas salvas sumiam da tela. -->
+  <Prateleira titulo="Retrospectivas" itens={e.home_retrospectives} />
+
   {#each e.home_feed ?? [] as sh, i (sh.title + ':' + i)}
     <Prateleira titulo={sh.title} itens={sh.items} />
   {:else}
     <Prateleira titulo="Feito para você" itens={e.home_made_for_you} />
     <Prateleira titulo="Suas playlists" itens={e.home_playlists} />
     <Prateleira titulo="Estações" itens={e.home_stations} />
-    <Prateleira titulo="Retrospectivas" itens={e.home_retrospectives} />
   {/each}
 {/if}
 
