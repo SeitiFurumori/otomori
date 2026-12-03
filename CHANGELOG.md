@@ -5,6 +5,12 @@ Versionamento semantico.
 
 ## [Nao lancado]
 
+## [2.0.6] — Retrospectivas no Início
+
+### Corrigido
+- **As retrospectivas aparecem sempre no Início.** A prateleira com as suas
+  "mais ouvidas" de cada ano só aparecia quando o Início do Spotify falhava.
+
 ## [2.0.5] — Sair de verdade
 
 ### Corrigido
