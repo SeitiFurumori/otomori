@@ -30,7 +30,8 @@ morune-storage = { workspace = true }
 morune-spotify = { workspace = true }
 tokio = { workspace = true }
 
-tauri = { version = "2", features = ["tray-icon"] }
+# `unstable`: fechar a tela e manter a janela (minimizada), e cria-la de volta.
+tauri = { version = "2", features = ["tray-icon", "unstable"] }
 
 serde = { workspace = true }
 serde_json = { workspace = true }

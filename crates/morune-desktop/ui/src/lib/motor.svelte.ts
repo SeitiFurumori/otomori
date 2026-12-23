@@ -27,6 +27,8 @@ export async function iniciar() {
     aplicarTema(r.tema)
   }
   motor.pronto = true
+  // Dois quadros: o segundo so vem depois de o primeiro ter sido desenhado.
+  requestAnimationFrame(() => requestAnimationFrame(() => T.core.invoke('pronta')))
   T.event.listen('estado', (ev) => Object.assign(motor.e, ev.payload))
   T.event.listen('tema', (ev) => {
     motor.tema = ev.payload

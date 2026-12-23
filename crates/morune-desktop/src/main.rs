@@ -3,7 +3,7 @@
 //!
 //! Regras de segundo plano (ADR-0007):
 //! - na bandeja a tela e destruida e sobra so o motor;
-//! - minimizada, a tela e suspensa;
+//! - minimizada, a tela e suspensa e, depois de 10 s, fechada;
 //! - com jogo em tela cheia, o movimento vai a zero (`set_tela_cheia`).
 // Sem terminal tambem na versao de teste: o registro vai para o otomori.log.
 #![windows_subsystem = "windows"]
@@ -39,11 +39,14 @@ mod update;
 mod vista_tipos;
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use state::AppState;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::WebviewBuilder;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 /// Intervalo do giro do motor: ler eventos do Spotify, do audio e das teclas.
@@ -52,6 +55,9 @@ const GIRO: Duration = Duration::from_millis(100);
 const PROGRESSO: Duration = Duration::from_millis(250);
 /// A conferencia de jogo em tela cheia.
 const VIGIA_TELA_CHEIA: Duration = Duration::from_secs(1);
+/// Tempo minimizada ate a tela ser fechada. Curto o bastante para soltar a
+/// memoria logo, longo o bastante para minimizar e voltar sem recarregar.
+const FECHAR_TELA_APOS: Duration = Duration::from_secs(10);
 
 struct Motor {
     state: AppState,
@@ -234,7 +240,7 @@ fn main() -> anyhow::Result<()> {
 // ---- tela ----
 
 fn abrir_janela(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = app.get_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -311,6 +317,8 @@ fn tratar_evento_janela(app: &AppHandle, evento: &WindowEvent) {
             // Para a bandeja: a janela fecha de verdade e a tela e destruida.
         }
         WindowEvent::Destroyed => {
+            VEZ_MINIMIZADA.fetch_add(1, Ordering::Relaxed);
+            MINIMIZADA.store(false, Ordering::Relaxed);
             com_motor(|m| {
                 m.enviado.clear();
                 m.tema_enviado = Value::Null;
@@ -323,9 +331,13 @@ fn tratar_evento_janela(app: &AppHandle, evento: &WindowEvent) {
             tracing::info!("tela destruida; motor segue na bandeja");
         }
         WindowEvent::Resized(_) => {
-            if let Some(w) = app.get_webview_window("main") {
+            // A janela, e nao a tela: minimizada ha mais tempo, a tela nao existe.
+            if let Some(w) = app.get_window("main") {
                 let minimizada = w.is_minimized().unwrap_or(false);
-                suspender_tela(&w, minimizada);
+                if let Some(tela) = app.get_webview_window("main") {
+                    suspender_tela(&tela, minimizada);
+                }
+                acompanhar_minimizada(app, minimizada);
                 if !minimizada {
                     let maximizada = w.is_maximized().unwrap_or(false);
                     let escala = w.scale_factor().unwrap_or(1.0);
@@ -368,6 +380,75 @@ fn suspender_tela(w: &tauri::WebviewWindow, suspender: bool) {
                 }
             }
         });
+    }
+}
+
+/// Conta as idas e voltas da janela: um fechamento marcado antes da ultima
+/// volta nao vale mais.
+static VEZ_MINIMIZADA: AtomicU64 = AtomicU64::new(0);
+static MINIMIZADA: AtomicBool = AtomicBool::new(false);
+/// Quando a volta comecou, para registrar quanto a tela levou.
+static VOLTA: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Suspensa, a tela ainda segura centenas de MB, e nem uma pagina vazia faz o
+/// WebView2 devolver. Depois de um tempo minimizada a tela e fechada, como na
+/// bandeja, mas a janela fica, com o botao na barra. Ao voltar, a tela nasce
+/// de novo e pede o estado ao motor, que guarda a pagina aberta.
+fn acompanhar_minimizada(app: &AppHandle, minimizada: bool) {
+    if MINIMIZADA.swap(minimizada, Ordering::Relaxed) == minimizada {
+        return;
+    }
+    let vez = VEZ_MINIMIZADA.fetch_add(1, Ordering::Relaxed) + 1;
+    let vale = move || VEZ_MINIMIZADA.load(Ordering::Relaxed) == vez;
+    let app = app.clone();
+    if minimizada {
+        std::thread::spawn(move || {
+            std::thread::sleep(FECHAR_TELA_APOS);
+            let app2 = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if vale() {
+                    fechar_tela(&app2);
+                }
+            });
+        });
+    } else if app.get_webview("main").is_none() {
+        // Fora do tratador de eventos: criar a tela dentro dele trava no Windows.
+        std::thread::spawn(move || {
+            if vale() {
+                recriar_tela(&app);
+            }
+        });
+    }
+}
+
+fn fechar_tela(app: &AppHandle) {
+    let Some(tela) = app.get_webview("main") else {
+        return;
+    };
+    match tela.close() {
+        Ok(()) => tracing::info!("tela fechada; janela segue minimizada"),
+        Err(error) => tracing::warn!(%error, "nao consegui fechar a tela minimizada"),
+    }
+    com_motor(|m| {
+        m.enviado.clear();
+        m.tema_enviado = Value::Null;
+    });
+}
+
+fn recriar_tela(app: &AppHandle) {
+    let Some(janela) = app.get_window("main") else {
+        return;
+    };
+    *VOLTA.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    let tamanho = janela.inner_size().unwrap_or_default();
+    let tela = WebviewBuilder::new("main", WebviewUrl::App("index.html".into()))
+        .transparent(true)
+        .auto_resize();
+    match janela.add_child(tela, tauri::PhysicalPosition::new(0, 0), tamanho) {
+        Ok(tela) => {
+            let _ = tela.set_focus();
+        }
+        Err(error) => tracing::error!(%error, "nao consegui recriar a tela"),
     }
 }
 
@@ -605,7 +686,7 @@ fn giro(app: &AppHandle) {
             }
         }
 
-        if let Some(w) = app.get_webview_window("main") {
+        if let Some(w) = app.get_window("main") {
             let tint = m.state.taskbar_tint();
             if m.barra.is_none() && !m.barra_falhou {
                 // Janela ainda nascendo ou ja fechando: sem HWND agora, tenta
@@ -750,7 +831,15 @@ fn estado_inicial(app: AppHandle) -> Value {
 
 /// A tela terminou de montar: confere o tamanho e libera a abertura.
 #[tauri::command]
-fn pronta() {}
+fn pronta() {
+    let volta = VOLTA.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(inicio) = volta {
+        tracing::info!(
+            ms = inicio.elapsed().as_millis() as u64,
+            "tela recriada ao voltar"
+        );
+    }
+}
 
 #[tauri::command]
 fn acao(app: AppHandle, nome: String, args: Vec<Value>) -> Result<(), String> {
