@@ -5,6 +5,15 @@ Versionamento semantico.
 
 ## [Nao lancado]
 
+## [2.0.7] — Leve ao minimizar
+
+### Corrigido
+- **Minimizado, o Otomori solta a memoria.** Depois de 10 segundos minimizado
+  a tela e fechada e sobra so o tocador: de centenas de MB para cerca de 20 MB
+  (medido em 23/12, na versao de teste). A musica e os botoes da barra de
+  tarefas continuam. Ao voltar, a tela reaparece em cerca de meio segundo, com
+  as listas no topo.
+
 ## [2.0.6] — Retrospectivas no Início
 
 ### Corrigido
