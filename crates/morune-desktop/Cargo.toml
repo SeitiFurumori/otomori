@@ -56,6 +56,8 @@ raw-window-handle = "0.6"
 webview2-com = "0.39"
 # Mesma versao que o webview2-com usa, para o `cast` entre interfaces COM.
 windows-core-webview = { package = "windows-core", version = "0.62" }
+# So o `IStream` que a foto da tela (`foto.rs`) entrega ao WebView2.
+windows-webview = { package = "windows", version = "0.62", features = ["Win32_System_Com"] }
 windows = { version = "0.61.3", features = [
     "Win32_Foundation",
     "Win32_System_Com",

@@ -17,6 +17,7 @@ mod bundled;
 mod capas;
 mod clipboard;
 mod crash;
+mod foto;
 mod hotkeys;
 mod instance;
 mod material;
@@ -40,7 +41,7 @@ mod vista_tipos;
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
@@ -58,6 +59,9 @@ const VIGIA_TELA_CHEIA: Duration = Duration::from_secs(1);
 /// Tempo minimizada ate a tela ser fechada. Curto o bastante para soltar a
 /// memoria logo, longo o bastante para minimizar e voltar sem recarregar.
 const FECHAR_TELA_APOS: Duration = Duration::from_secs(10);
+/// Quanto esperar pela foto da tela antes de suspender sem ela. Com o PC sem
+/// memoria a captura passa de 2 s; so precisa caber em `FECHAR_TELA_APOS`.
+const PRAZO_FOTO: Duration = Duration::from_secs(8);
 
 struct Motor {
     state: AppState,
@@ -255,9 +259,15 @@ fn abrir_janela(app: &AppHandle) {
         .maximized(maximizada)
         // Sempre transparente: o tema decide se o que esta atras aparece
         // (acrilico) ou se a tela pinta o fundo inteiro. Ver `material.rs`.
-        .transparent(true)
-        .build();
-    let janela = match janela {
+        .transparent(true);
+    // A copia de teste isolada nao cobre a tela nem toma o foco de ninguem.
+    #[cfg(debug_assertions)]
+    let janela = if std::env::var_os("MORUNE_PASTA_TESTE").is_some() {
+        janela.position(-3000.0, 0.0).focused(false)
+    } else {
+        janela
+    };
+    let janela = match janela.build() {
         Ok(j) => j,
         Err(e) => {
             tracing::error!(error = %e, "nao foi possivel abrir a janela");
@@ -266,6 +276,9 @@ fn abrir_janela(app: &AppHandle) {
     };
     let app2 = app.clone();
     janela.on_window_event(move |evento| tratar_evento_janela(&app2, evento));
+    if let Ok(h) = janela.hwnd() {
+        foto::acompanhar(windows::Win32::Foundation::HWND(h.0));
+    }
     com_motor(|m| {
         // A tela nova pede o estado inteiro ao carregar (`estado_inicial`).
         m.enviado.clear();
@@ -319,6 +332,7 @@ fn tratar_evento_janela(app: &AppHandle, evento: &WindowEvent) {
         WindowEvent::Destroyed => {
             VEZ_MINIMIZADA.fetch_add(1, Ordering::Relaxed);
             MINIMIZADA.store(false, Ordering::Relaxed);
+            foto::descartar();
             com_motor(|m| {
                 m.enviado.clear();
                 m.tema_enviado = Value::Null;
@@ -334,9 +348,6 @@ fn tratar_evento_janela(app: &AppHandle, evento: &WindowEvent) {
             // A janela, e nao a tela: minimizada ha mais tempo, a tela nao existe.
             if let Some(w) = app.get_window("main") {
                 let minimizada = w.is_minimized().unwrap_or(false);
-                if let Some(tela) = app.get_webview_window("main") {
-                    suspender_tela(&tela, minimizada);
-                }
                 acompanhar_minimizada(app, minimizada);
                 if !minimizada {
                     let maximizada = w.is_maximized().unwrap_or(false);
@@ -402,6 +413,7 @@ fn acompanhar_minimizada(app: &AppHandle, minimizada: bool) {
     let vale = move || VEZ_MINIMIZADA.load(Ordering::Relaxed) == vez;
     let app = app.clone();
     if minimizada {
+        fotografar_e_suspender(&app, vale);
         std::thread::spawn(move || {
             std::thread::sleep(FECHAR_TELA_APOS);
             let app2 = app.clone();
@@ -411,7 +423,21 @@ fn acompanhar_minimizada(app: &AppHandle, minimizada: bool) {
                 }
             });
         });
-    } else if app.get_webview("main").is_none() {
+    } else if let Some(tela) = app.get_webview_window("main") {
+        suspender_tela(&tela, false);
+        // Tela ainda nascendo: a foto segue na janela ate ela avisar.
+        if !voltando() {
+            // O Windows pode ja ter pintado a foto; no vidro ela apareceria
+            // por tras da tela.
+            match hwnd_principal(&app) {
+                Some(hwnd) => foto::tirar_da_janela(hwnd),
+                None => foto::descartar(),
+            }
+        }
+    } else {
+        if let Some(hwnd) = hwnd_principal(&app) {
+            foto::mostrar(hwnd);
+        }
         // Fora do tratador de eventos: criar a tela dentro dele trava no Windows.
         std::thread::spawn(move || {
             if vale() {
@@ -419,6 +445,63 @@ fn acompanhar_minimizada(app: &AppHandle, minimizada: bool) {
             }
         });
     }
+}
+
+/// A tela esta sendo refeita e ainda nao avisou que desenhou.
+fn voltando() -> bool {
+    VOLTA
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some()
+}
+
+fn hwnd_principal(app: &AppHandle) -> Option<windows::Win32::Foundation::HWND> {
+    let h = app.get_window("main")?.hwnd().ok()?;
+    Some(windows::Win32::Foundation::HWND(h.0))
+}
+
+/// Fotografa a tela e so entao a suspende: suspensa, ela nao desenha mais.
+///
+/// `vale` diz se a janela continua minimizada desde este pedido. O prazo cobre
+/// o WebView2 que nao responde: a tela tem de parar de qualquer jeito.
+fn fotografar_e_suspender(app: &AppHandle, vale: impl Fn() -> bool + Copy + Send + 'static) {
+    let Some(tela) = app.get_webview_window("main") else {
+        return;
+    };
+    // Minimizada de novo antes de a tela ficar pronta: ela ainda esta invisivel,
+    // e a foto de antes continua sendo a boa.
+    if voltando() {
+        suspender_tela(&tela, true);
+        return;
+    }
+    let suspensa = Arc::new(AtomicBool::new(false));
+    let suspender = {
+        let tela = tela.clone();
+        move || {
+            if vale() && !suspensa.swap(true, Ordering::Relaxed) {
+                suspender_tela(&tela, true);
+            }
+        }
+    };
+    let prazo = suspender.clone();
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(PRAZO_FOTO);
+        let _ = app.run_on_main_thread(prazo);
+    });
+    let _ = tela.with_webview(move |webview| {
+        // SAFETY: controlador vivo, na thread da tela.
+        let r = unsafe {
+            webview
+                .controller()
+                .CoreWebView2()
+                .map_err(anyhow::Error::from)
+                .and_then(|core| foto::tirar(&core, suspender))
+        };
+        if let Err(error) = r {
+            tracing::warn!(%error, "nao consegui fotografar a tela");
+        }
+    });
 }
 
 fn fechar_tela(app: &AppHandle) {
@@ -443,6 +526,8 @@ fn recriar_tela(app: &AppHandle) {
     let tamanho = janela.inner_size().unwrap_or_default();
     let tela = WebviewBuilder::new("main", WebviewUrl::App("index.html".into()))
         .transparent(true)
+        // A pagina nasce invisivel e so aparece pronta, por cima da foto.
+        .initialization_script("window.__VOLTA__ = true")
         .auto_resize();
     match janela.add_child(tela, tauri::PhysicalPosition::new(0, 0), tamanho) {
         Ok(tela) => {
@@ -831,7 +916,14 @@ fn estado_inicial(app: AppHandle) -> Value {
 
 /// A tela terminou de montar: confere o tamanho e libera a abertura.
 #[tauri::command]
-fn pronta() {
+fn pronta(app: AppHandle, webview: tauri::Webview) {
+    // O menu da bandeja usa a mesma pagina e tambem avisa.
+    if webview.label() != "main" {
+        return;
+    }
+    if let Some(hwnd) = hwnd_principal(&app) {
+        foto::tirar_da_janela(hwnd);
+    }
     let volta = VOLTA.lock().unwrap_or_else(PoisonError::into_inner).take();
     if let Some(inicio) = volta {
         tracing::info!(

@@ -21,6 +21,11 @@ impl AppPaths {
     /// diretorios de usuario -- e o que permite rodar em modo portatil de um
     /// pendrive sem nenhuma configuracao.
     pub fn discover() -> Self {
+        // So no build de teste: uma copia isolada, ao lado da que esta em uso.
+        #[cfg(debug_assertions)]
+        if let Some(pasta) = std::env::var_os("MORUNE_PASTA_TESTE") {
+            return Self::portable(Path::new(&pasta));
+        }
         match ProjectDirs::from("dev", "otomori", "Otomori") {
             Some(dirs) => Self::from_dirs(&dirs),
             None => Self::portable(&std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),

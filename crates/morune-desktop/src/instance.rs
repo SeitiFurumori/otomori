@@ -101,6 +101,11 @@ impl SingleInstance {
 
     /// Tenta tomar o nome global. `None` quando outra instancia ja o tem.
     fn try_acquire() -> windows::core::Result<Option<Self>> {
+        // A copia de teste isolada convive com a que esta em uso.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("MORUNE_PASTA_TESTE").is_some() {
+            return Ok(Some(Self(HANDLE::default())));
+        }
         // SAFETY: nome constante, atributos de seguranca padrao e posse inicial
         // desnecessaria. O HANDLE valido fica vivo no guard retornado.
         let handle = unsafe { CreateMutexW(None, false, w!("Local\\MoruneTelaWebInstance"))? };

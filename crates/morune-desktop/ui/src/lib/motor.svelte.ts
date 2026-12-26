@@ -1,6 +1,8 @@
 // Ponte com o motor em Rust: o estado chega em JSON (so o que mudou) e as
 // acoes voltam pelo comando `acao`, com os mesmos nomes do app em Slint.
+import { tick } from 'svelte'
 import { aplicarTema } from './tema'
+import { esconderAteProntaNaVolta, guardarRolagem, revelar } from './volta'
 
 type Tauri = {
   core: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<any> }
@@ -20,6 +22,7 @@ export const motor = $state({
 
 export async function iniciar() {
   if (!T) return
+  esconderAteProntaNaVolta()
   const r = await T.core.invoke('estado_inicial')
   if (r?.estado) Object.assign(motor.e, r.estado)
   if (r?.tema) {
@@ -27,6 +30,8 @@ export async function iniciar() {
     aplicarTema(r.tema)
   }
   motor.pronto = true
+  await tick()
+  await revelar()
   // Dois quadros: o segundo so vem depois de o primeiro ter sido desenhado.
   requestAnimationFrame(() => requestAnimationFrame(() => T.core.invoke('pronta')))
   T.event.listen('estado', (ev) => Object.assign(motor.e, ev.payload))
@@ -34,7 +39,10 @@ export async function iniciar() {
     motor.tema = ev.payload
     aplicarTema(ev.payload)
   })
-  T.event.listen('visibilidade', (ev) => (motor.visivel = !!ev.payload))
+  T.event.listen('visibilidade', (ev) => {
+    motor.visivel = !!ev.payload
+    if (!motor.visivel) guardarRolagem()
+  })
   T.event.listen('tela_cheia', (ev) => (motor.telaCheia = !!ev.payload))
 }
 

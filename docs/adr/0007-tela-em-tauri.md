@@ -47,7 +47,8 @@ Destruir a tela na bandeja fecha os processos do WebView2 de verdade.
   - na bandeja, a tela é destruída e sobra só o motor;
   - minimizado, vídeos e animações param e a tela é suspensa; depois de 10 s
     ela é fechada e a janela fica (23/12/2026: suspensa, segurava de 250 a
-    730 MB; fechada, 20 MB);
+    730 MB; fechada, 20 MB). Ao voltar, a janela mostra uma foto da última
+    tela até a nova ficar pronta (`foto.rs`, 26/12/2026);
   - com um jogo em tela cheia, vale a regra que já existe: tudo que se mexe
     vai a zero.
 - **Tema continua sendo só dados e mídia** ([ADR-0004](0004-temas-declarativos.md)).
