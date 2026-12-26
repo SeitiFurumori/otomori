@@ -5,6 +5,15 @@ Versionamento semantico.
 
 ## [Nao lancado]
 
+## [2.0.8] — Volta sem vazio
+
+### Corrigido
+- **Voltar de minimizado nao mostra mais a janela vazia.** A ultima tela
+  aparece na hora, na mesma rolagem, enquanto a de verdade e refeita por cima;
+  os cliques respondem quando ela fica pronta, de 0,5 a 2 segundos depois. A
+  memoria com o Otomori minimizado segue em cerca de 24 MB (medido em 26/12,
+  na versao de teste).
+
 ## [2.0.7] — Leve ao minimizar
 
 ### Corrigido
